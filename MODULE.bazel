@@ -1,0 +1,10 @@
+"""Bazel module for SpinorFlow v3 — Multi-Scale Geometric Neural Compiler & Runtime."""
+
+module(
+    name = "spinorflow",
+    version = "3.0.0",
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.17")
+bazel_dep(name = "rules_python", version = "1.7.0")
+bazel_dep(name = "platforms", version = "1.0.0")

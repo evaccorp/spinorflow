@@ -1,0 +1,439 @@
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
+load("@rules_python//python:defs.bzl", "py_test")
+
+package(default_visibility = ["//visibility:public"])
+
+_STRICT_COPTS = select({
+    "@platforms//os:windows": ["/W3"],
+    "//conditions:default": ["-Werror"],
+})
+
+_AVX_COPTS = select({
+    "@platforms//os:windows": ["/W3", "/arch:AVX2"],
+    "//conditions:default": ["-Werror", "-mavx2", "-mfma", "-mavxvnni", "-mf16c"],
+})
+
+_V3_AVX_COPTS = select({
+    "@platforms//os:windows": [
+        "/EHs-c-",
+        "/GR-",
+        "/D_HAS_EXCEPTIONS=0",
+        "/W3",
+        "/arch:AVX2",
+    ],
+    "//conditions:default": [
+        "-fno-exceptions",
+        "-fno-rtti",
+        "-Werror",
+        "-mavx2",
+        "-mfma",
+        "-mavxvnni",
+        "-mf16c",
+    ],
+})
+
+# -----------------------------------------------------------------------------
+# 1. Deterministic Synthetic v1 `.mgv3` Checkpoints + AVX2/VNNI Codegen Headers
+# -----------------------------------------------------------------------------
+[
+    genrule(
+        name = "gen_synth_" + preset + "_ckpt",
+        outs = ["synth_" + preset + ".mgv3"],
+        cmd = "$(location //tools:make_synthetic_mgv3) --preset " + preset + " --out $@",
+        tools = ["//tools:make_synthetic_mgv3"],
+    )
+    for preset in ["hex9_f0", "go9_pass", "chess_bil"]
+]
+
+[
+    genrule(
+        name = "gen_synth_" + preset + "_avx2",
+        srcs = [":gen_synth_" + preset + "_ckpt"],
+        outs = ["synth_" + preset + "_avx2.h"],
+        cmd = "$(location //tools:spinor_codegen_avx2) --ckpt $< --name synth_" + preset + " --out $@",
+        tools = ["//tools:spinor_codegen_avx2"],
+    )
+    for preset in ["hex9_f0", "go9_pass", "chess_bil"]
+]
+
+cc_library(
+    name = "synth_avx2_headers",
+    hdrs = [
+        ":gen_synth_chess_bil_avx2",
+        ":gen_synth_go9_pass_avx2",
+        ":gen_synth_hex9_f0_avx2",
+    ],
+    includes = ["."],
+    deps = ["//include/spinorflow:eval_interface"],
+)
+
+# -----------------------------------------------------------------------------
+# 2. Deterministic Synthetic v2 `.ctrl1` Checkpoints (`types 7/12/13/14/15` + L>1 Multi-Scale)
+# -----------------------------------------------------------------------------
+_CTRL1_PRESETS = [
+    "go9_hybrid_32k",
+    "hex9_mobius_32k",
+    "go9_poincare_16k",
+    "chess_poincare_60k",
+    "go9_wcycle_l1",
+    "go9_wcycle_l2",
+    "hex9_wcycle_l2",
+    "chess_wcycle_l2_60k",
+    "chess_wcycle_l2_256k",
+    "multiscale_1mb_l4",
+    "multiscale_4mb_l6",
+]
+
+[
+    genrule(
+        name = "gen_ctrl1_" + preset,
+        outs = ["ctrl1_" + preset + ".ctrl1"],
+        cmd = "$(location //tools:make_synthetic_ctrl1) --preset " + preset + " --out $@",
+        tools = ["//tools:make_synthetic_ctrl1"],
+    )
+    for preset in _CTRL1_PRESETS
+]
+
+# Compile v2 `.ctrl1` models through `//tools:spinor_ir_compiler` (Regime 1 AOT AVX2/VNNI + Regime 2 Tiled)
+_V2_COMPILED_MODELS = [
+    ("hex9_mobius_32k", "v2_hex9_mobius_32k"),
+    ("go9_poincare_16k", "v2_go9_poincare_16k"),
+    ("go9_wcycle_l2", "v2_go9_wcycle_l2"),
+    ("chess_wcycle_l2_60k", "v2_chess_wcycle_l2"),
+    ("multiscale_1mb_l4", "v2_multiscale_1mb_l4"),
+]
+
+[
+    genrule(
+        name = "gen_" + tag + "_avx2",
+        srcs = [":gen_ctrl1_" + preset],
+        outs = [tag + "_avx2.h"],
+        cmd = "$(location //tools:spinor_ir_compiler) --ckpt $< --name " + tag + " --out $@",
+        tools = ["//tools:spinor_ir_compiler"],
+    )
+    for preset, tag in _V2_COMPILED_MODELS
+]
+
+cc_library(
+    name = "v2_compiled_avx2_headers",
+    hdrs = [":gen_" + tag + "_avx2" for _, tag in _V2_COMPILED_MODELS],
+    includes = ["."],
+    deps = [
+        "//include/spinorflow:cpu_tiled_engine",
+        "//include/spinorflow:eval_interface",
+        "//include/spinorflow:ir",
+    ],
+)
+
+# -----------------------------------------------------------------------------
+# 3. Exhaustive C++20 Unit Test Suites (Zero External Paths / Zero GPU Required)
+# -----------------------------------------------------------------------------
+cc_test(
+    name = "test_turbo_mcts",
+    size = "small",
+    srcs = ["test_turbo_mcts.cpp"],
+    copts = _STRICT_COPTS,
+    tags = ["exclusive"],
+    deps = [
+        "//include/spinorflow:eval_interface",
+        "//include/spinorflow:turbo_mcts",
+    ],
+)
+
+cc_test(
+    name = "test_chess_bitboard",
+    size = "small",
+    srcs = ["test_chess_bitboard.cpp"],
+    copts = _STRICT_COPTS,
+    tags = ["exclusive"],
+    deps = [
+        "//include/spinorflow:chess_solver",
+        "//include/spinorflow:turbo_mcts",
+    ],
+)
+
+cc_test(
+    name = "test_hex9_solver",
+    size = "small",
+    srcs = ["test_hex9_solver.cpp"],
+    copts = _STRICT_COPTS,
+    tags = ["exclusive"],
+    deps = [
+        "//include/spinorflow:hex9_solver",
+        "//include/spinorflow:turbo_mcts",
+    ],
+)
+
+cc_test(
+    name = "test_go9_solver",
+    size = "small",
+    srcs = ["test_go9_solver.cpp"],
+    copts = _STRICT_COPTS,
+    tags = ["exclusive"],
+    deps = [
+        "//include/spinorflow:go9_solver",
+        "//include/spinorflow:turbo_mcts",
+    ],
+)
+
+cc_test(
+    name = "test_avx2_codegen",
+    size = "small",
+    srcs = ["test_avx2_codegen.cpp"],
+    args = [
+        "--hex9",
+        "$(location :gen_synth_hex9_f0_ckpt)",
+        "--go9",
+        "$(location :gen_synth_go9_pass_ckpt)",
+        "--chess",
+        "$(location :gen_synth_chess_bil_ckpt)",
+    ],
+    copts = _AVX_COPTS,
+    data = [
+        ":gen_synth_chess_bil_ckpt",
+        ":gen_synth_go9_pass_ckpt",
+        ":gen_synth_hex9_f0_ckpt",
+    ],
+    deps = [
+        ":synth_avx2_headers",
+        "//include/spinorflow:spinor_ir",
+    ],
+)
+
+cc_test(
+    name = "test_unified_ir_and_scale",
+    size = "medium",
+    srcs = ["test_unified_ir_and_scale.cpp"],
+    args = [
+        "--hybrid",
+        "$(location :gen_ctrl1_go9_hybrid_32k)",
+        "--mobius",
+        "$(location :gen_ctrl1_hex9_mobius_32k)",
+        "--p16k",
+        "$(location :gen_ctrl1_go9_poincare_16k)",
+        "--p60k",
+        "$(location :gen_ctrl1_chess_poincare_60k)",
+        "--wc1",
+        "$(location :gen_ctrl1_go9_wcycle_l1)",
+        "--wc2-go",
+        "$(location :gen_ctrl1_go9_wcycle_l2)",
+        "--wc2-hex",
+        "$(location :gen_ctrl1_hex9_wcycle_l2)",
+        "--wc2-chess",
+        "$(location :gen_ctrl1_chess_wcycle_l2_60k)",
+        "--wc2-256k",
+        "$(location :gen_ctrl1_chess_wcycle_l2_256k)",
+        "--scale-1mb",
+        "$(location :gen_ctrl1_multiscale_1mb_l4)",
+        "--scale-4mb",
+        "$(location :gen_ctrl1_multiscale_4mb_l6)",
+    ],
+    copts = _STRICT_COPTS,
+    data = [":gen_ctrl1_" + p for p in _CTRL1_PRESETS],
+    deps = [
+        "//include/spinorflow:cpu_tiled_engine",
+        "//include/spinorflow:ir",
+    ],
+)
+
+cc_test(
+    name = "test_v2_avx2_compiler",
+    size = "medium",
+    srcs = ["test_v2_avx2_compiler.cpp"],
+    args = [
+        "--mobius",
+        "$(location :gen_ctrl1_hex9_mobius_32k)",
+        "--poincare",
+        "$(location :gen_ctrl1_go9_poincare_16k)",
+        "--wcycle-go",
+        "$(location :gen_ctrl1_go9_wcycle_l2)",
+        "--wcycle-ch",
+        "$(location :gen_ctrl1_chess_wcycle_l2_60k)",
+        "--scale-1mb",
+        "$(location :gen_ctrl1_multiscale_1mb_l4)",
+    ],
+    copts = _AVX_COPTS,
+    data = [
+        ":gen_ctrl1_chess_wcycle_l2_60k",
+        ":gen_ctrl1_go9_poincare_16k",
+        ":gen_ctrl1_go9_wcycle_l2",
+        ":gen_ctrl1_hex9_mobius_32k",
+        ":gen_ctrl1_multiscale_1mb_l4",
+    ],
+    deps = [
+        ":v2_compiled_avx2_headers",
+        "//include/spinorflow:ir",
+        "//include/spinorflow:spinor_ir",
+    ],
+)
+
+# -----------------------------------------------------------------------------
+# 4. Python End-to-End Codegen, Autotuner, & Hygiene Verification Suites
+# -----------------------------------------------------------------------------
+py_test(
+    name = "test_codegen_smoke",
+    size = "small",
+    srcs = ["test_codegen_smoke.py"],
+    data = [
+        "//tools:make_synthetic_mgv3.py",
+        "//tools:spinor_codegen_avx2.py",
+        "//tools:spinor_codegen_ptx.py",
+    ],
+    main = "test_codegen_smoke.py",
+)
+
+py_test(
+    name = "test_autotune_cpu",
+    size = "medium",
+    srcs = ["test_autotune_cpu.py"],
+    data = [
+        "//include/spinorflow:eval_interface.h",
+        "//include/spinorflow:mobius_ir.h",
+        "//include/spinorflow:platform_compat.h",
+        "//include/spinorflow:spinor_ir.h",
+        "//tools:autotune_cpu_backend.py",
+        "//tools:make_synthetic_mgv3.py",
+        "//tools:spinor_autotune.py",
+        "//tools:spinor_codegen_avx2.py",
+        "//tools:spinor_codegen_ptx.py",
+        "//tools:spinor_v2_planner.py",
+    ],
+    main = "test_autotune_cpu.py",
+)
+
+cc_test(
+    name = "test_v3_general_fusion",
+    size = "small",
+    srcs = ["test_v3_general_fusion.cpp"],
+    copts = _STRICT_COPTS,
+    deps = ["//include/spinorflow:ir"],
+)
+
+# -----------------------------------------------------------------------------
+# 3b. Standalone Zero-Python C++20 v3 Compiler + Autotuner + Emitted Header Tests
+# -----------------------------------------------------------------------------
+_V3_STANDALONE_MODELS = [
+    ("katahex_128k", "v3_katahex_128k"),
+    ("s7_xaxb_128k", "v3_s7_xaxb_128k"),
+    ("s8_spinorflow_128k", "v3_s8_spinorflow_128k"),
+]
+
+[
+    genrule(
+        name = "gen_" + tag + "_avx2",
+        outs = [tag + "_avx2.h"],
+        cmd = "$(location //tools:spinor_v3_compiler_standalone) --preset " + preset + " --name " + tag + " --autotune --autotune-budget 20000 --emit-avx2 $@ --quiet",
+        tools = ["//tools:spinor_v3_compiler_standalone"],
+    )
+    for preset, tag in _V3_STANDALONE_MODELS
+]
+
+cc_library(
+    name = "v3_compiled_avx2_headers",
+    hdrs = [":gen_" + tag + "_avx2" for _, tag in _V3_STANDALONE_MODELS],
+    includes = ["."],
+)
+
+cc_test(
+    name = "test_v3_standalone_compiler",
+    size = "medium",
+    srcs = ["test_v3_standalone_compiler.cpp"],
+    copts = _V3_AVX_COPTS,
+    deps = [
+        ":v3_compiled_avx2_headers",
+        "//include/spinorflow:v3_compiler",
+    ],
+)
+
+_V3_LLGLAB_MODELS = [
+    ("llg_10m_e0", "v3_llg_10m_e0"),
+    ("llg_10m_e2", "v3_llg_10m_e2"),
+    ("llg_10m_e5", "v3_llg_10m_e5"),
+    ("llg_10m_e6", "v3_llg_10m_e6"),
+]
+
+[
+    genrule(
+        name = "gen_" + tag + "_avx2",
+        outs = [tag + "_avx2.h"],
+        cmd = "$(location //tools:spinor_v3_compiler_standalone) --preset " + preset + " --name " + tag + " --gpu-arch sm_120a --emit-avx2 $@ --quiet",
+        tools = ["//tools:spinor_v3_compiler_standalone"],
+    )
+    for preset, tag in _V3_LLGLAB_MODELS
+]
+
+cc_library(
+    name = "v3_llglab_avx2_headers",
+    hdrs = [":gen_" + tag + "_avx2" for _, tag in _V3_LLGLAB_MODELS],
+    includes = ["."],
+)
+
+cc_test(
+    name = "test_llglab_v3_compiler",
+    size = "medium",
+    srcs = ["test_llglab_v3_compiler.cpp"],
+    copts = _V3_AVX_COPTS,
+    deps = [
+        ":v3_llglab_avx2_headers",
+        "//include/spinorflow:v3_compiler",
+    ],
+)
+
+py_test(
+    name = "test_v3_fusion_planner",
+    size = "small",
+    srcs = ["test_v3_fusion_planner.py"],
+    data = ["//tools:spinor_v3_fusion.py"],
+    main = "test_v3_fusion_planner.py",
+)
+
+py_test(
+    name = "test_autotune_v2_cli",
+    size = "medium",
+    srcs = ["test_autotune_v2_cli.py"],
+    data = [
+        "//include/spinorflow:codegen_avx2_cpp.h",
+        "//include/spinorflow:codegen_llglab_cpu.h",
+        "//include/spinorflow:codegen_llglab_ptx.h",
+        "//include/spinorflow:codegen_ptx_cpp.h",
+        "//include/spinorflow:cpu_tiled_engine.h",
+        "//include/spinorflow:eval_interface.h",
+        "//include/spinorflow:fusion_ir.h",
+        "//include/spinorflow:ir.h",
+        "//include/spinorflow:mobius_fused_ptx.cuh",
+        "//include/spinorflow:mobius_ir.h",
+        "//include/spinorflow:platform_compat.h",
+        "//include/spinorflow:schedule_autotuner.h",
+        "//include/spinorflow:spinor_ir.h",
+        "//tools:autotune_cpu_backend.py",
+        "//tools:make_synthetic_ctrl1.py",
+        "//tools:make_synthetic_mgv3.py",
+        "//tools:spinor_autotune.py",
+        "//tools:spinor_codegen_avx2.py",
+        "//tools:spinor_codegen_ptx.py",
+        "//tools:spinor_v2_planner.py",
+        "//tools:spinor_v3_fusion.py",
+    ],
+    main = "test_autotune_v2_cli.py",
+)
+
+py_test(
+    name = "test_clean_release",
+    size = "small",
+    srcs = ["test_clean_release.py"],
+    data = ["//:release_files"],
+    main = "test_clean_release.py",
+)
+
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        [
+            "*.cpp",
+            "*.cu",
+            "*.py",
+            "BUILD.bazel",
+        ],
+        allow_empty = True,
+    ),
+)

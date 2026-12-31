@@ -1,0 +1,72 @@
+# SpinorFlow v3 Bazel Configuration (Cross-Platform Linux/macOS/Windows C++20)
+common --enable_bzlmod
+common --enable_platform_specific_config
+
+# Default to optimized builds
+build --compilation_mode=opt
+
+# Linux / GCC / Clang defaults
+build:linux --cxxopt=-std=c++20
+build:linux --host_cxxopt=-std=c++20
+build:linux --cxxopt=-Wall
+build:linux --cxxopt=-Wextra
+build:linux --linkopt=-pthread
+build:linux --copt=-O3
+build:linux --copt=-march=native
+
+# macOS / Clang defaults
+build:macos --cxxopt=-std=c++20
+build:macos --host_cxxopt=-std=c++20
+build:macos --cxxopt=-Wall
+build:macos --cxxopt=-Wextra
+build:macos --linkopt=-pthread
+build:macos --copt=-O3
+
+# Windows / MSVC 2022 defaults (native C++20 + AVX2 + clean STL macros)
+build:windows --enable_runfiles
+build:windows --cxxopt=/std:c++20
+build:windows --host_cxxopt=/std:c++20
+build:windows --cxxopt=/EHsc
+build:windows --host_cxxopt=/EHsc
+build:windows --cxxopt=/O2
+build:windows --host_cxxopt=/O2
+build:windows --cxxopt=/arch:AVX2
+build:windows --cxxopt=/DNOMINMAX
+build:windows --host_cxxopt=/DNOMINMAX
+build:windows --cxxopt=/D_CRT_SECURE_NO_WARNINGS
+build:windows --host_cxxopt=/D_CRT_SECURE_NO_WARNINGS
+build:windows --cxxopt=/bigobj
+build:windows --host_cxxopt=/bigobj
+build:windows --cxxopt=/utf-8
+build:windows --host_cxxopt=/utf-8
+
+# Explicit portable config (safe for generic x86-64 / ARM64 CI)
+build:portable --copt=-O3
+build:portable --copt=-mtune=generic
+
+# Explicit x86-64 AVX2 + FMA + AVX-VNNI + F16C + BMI2 tuning config (Linux)
+build:avx2_vnni --copt=-O3
+build:avx2_vnni --copt=-march=native
+build:avx2_vnni --copt=-mavx2
+build:avx2_vnni --copt=-mfma
+build:avx2_vnni --copt=-mavxvnni
+build:avx2_vnni --copt=-mf16c
+build:avx2_vnni --copt=-mbmi2
+
+# Explicit Windows Zen 5 / Sapphire Rapids AVX-512 + AVX-512 VNNI tuning config
+build:win_avx512 --cxxopt=/arch:AVX512
+
+# Debug & ThreadSanitizer configs
+build:debug --compilation_mode=dbg
+build:debug --strip=never
+
+build:tsan --compilation_mode=fastbuild
+build:tsan --copt=-O1
+build:tsan --copt=-g
+build:tsan --strip=never
+build:tsan --copt=-fsanitize=thread
+build:tsan --linkopt=-fsanitize=thread
+
+# Clean test reporting
+test --test_output=errors
+test --test_summary=detailed

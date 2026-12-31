@@ -1,0 +1,152 @@
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+
+package(default_visibility = ["//visibility:public"])
+
+_STRICT_COPTS = select({
+    "@platforms//os:windows": ["/W3"],
+    "//conditions:default": ["-Werror"],
+})
+
+_V3_STANDALONE_COPTS = select({
+    "@platforms//os:windows": [
+        "/DSPINORFLOW_V3_STANDALONE",
+        "/EHs-c-",
+        "/GR-",
+        "/D_HAS_EXCEPTIONS=0",
+        "/W3",
+    ],
+    "//conditions:default": [
+        "-DSPINORFLOW_V3_STANDALONE",
+        "-fno-exceptions",
+        "-fno-rtti",
+        "-Werror",
+    ],
+})
+
+# Native C++20 SpinorFlow v2/v3 Compiler + Heavy Combinatorial Schedule Autotuner
+cc_binary(
+    name = "spinor_ir_compiler",
+    srcs = ["spinor_ir_compiler.cpp"],
+    copts = _STRICT_COPTS,
+    deps = [
+        "//include/spinorflow:ir",
+        "//include/spinorflow:spinor_ir",
+        "//include/spinorflow:v3_compiler",
+    ],
+)
+
+# Standalone Zero-Python, -fno-exceptions -fno-rtti SpinorFlow v3 Compiler Binary
+cc_binary(
+    name = "spinor_v3_compiler_standalone",
+    srcs = ["spinor_ir_compiler.cpp"],
+    copts = _V3_STANDALONE_COPTS,
+    deps = [
+        "//include/spinorflow:v3_compiler",
+    ],
+)
+
+py_binary(
+    name = "spinor_codegen_avx2",
+    srcs = ["spinor_codegen_avx2.py"],
+    main = "spinor_codegen_avx2.py",
+)
+
+py_binary(
+    name = "spinor_codegen_ptx",
+    srcs = ["spinor_codegen_ptx.py"],
+    main = "spinor_codegen_ptx.py",
+)
+
+py_binary(
+    name = "make_synthetic_mgv3",
+    srcs = ["make_synthetic_mgv3.py"],
+    main = "make_synthetic_mgv3.py",
+)
+
+py_binary(
+    name = "make_synthetic_ctrl1",
+    srcs = ["make_synthetic_ctrl1.py"],
+    main = "make_synthetic_ctrl1.py",
+)
+
+py_library(
+    name = "spinor_codegen_ptx_lib",
+    srcs = ["spinor_codegen_ptx.py"],
+)
+
+py_library(
+    name = "spinor_codegen_avx2_lib",
+    srcs = ["spinor_codegen_avx2.py"],
+)
+
+py_library(
+    name = "autotune_cpu_backend_lib",
+    srcs = ["autotune_cpu_backend.py"],
+    deps = [":spinor_codegen_avx2_lib"],
+)
+
+py_library(
+    name = "spinor_v3_fusion_lib",
+    srcs = ["spinor_v3_fusion.py"],
+)
+
+py_binary(
+    name = "spinor_v3_fusion",
+    srcs = ["spinor_v3_fusion.py"],
+    main = "spinor_v3_fusion.py",
+    deps = [":spinor_v3_fusion_lib"],
+)
+
+py_library(
+    name = "spinor_v2_planner_lib",
+    srcs = ["spinor_v2_planner.py"],
+    deps = [
+        ":autotune_cpu_backend_lib",
+        ":spinor_codegen_ptx_lib",
+        ":spinor_v3_fusion_lib",
+    ],
+)
+
+py_binary(
+    name = "autotune_cpu_backend",
+    srcs = ["autotune_cpu_backend.py"],
+    main = "autotune_cpu_backend.py",
+    deps = [":autotune_cpu_backend_lib"],
+)
+
+py_binary(
+    name = "spinor_autotune",
+    srcs = ["spinor_autotune.py"],
+    main = "spinor_autotune.py",
+    deps = [
+        ":autotune_cpu_backend_lib",
+        ":spinor_codegen_ptx_lib",
+        ":spinor_v2_planner_lib",
+    ],
+)
+
+exports_files([
+    "spinor_codegen_avx2.py",
+    "spinor_codegen_ptx.py",
+    "make_synthetic_mgv3.py",
+    "make_synthetic_ctrl1.py",
+    "autotune_cpu_backend.py",
+    "spinor_v2_planner.py",
+    "spinor_v3_fusion.py",
+    "spinor_autotune.py",
+    "check_clean_release.sh",
+])
+
+filegroup(
+    name = "all_files",
+    srcs = glob(
+        [
+            "*.py",
+            "*.cpp",
+            "*.sh",
+            "BUILD.bazel",
+        ],
+        allow_empty = True,
+    ),
+)

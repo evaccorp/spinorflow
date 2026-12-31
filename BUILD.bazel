@@ -1,0 +1,28 @@
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "release_files",
+    srcs = glob(
+        [
+            "README.md",
+            "LICENSE",
+            "Makefile",
+            "build_win.ps1",
+            "MODULE.bazel",
+            ".bazelrc",
+            "BUILD.bazel",
+            "docs/**",
+            "reports/**",
+        ],
+        allow_empty = True,
+        exclude = [
+            "bazel-*/**",
+            "**/*.pyc",
+            "**/__pycache__/**",
+        ],
+    ) + [
+        "//include/spinorflow:all_files",
+        "//tests:all_files",
+        "//tools:all_files",
+    ],
+)
